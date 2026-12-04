@@ -42,6 +42,7 @@ namespace ML {
 
         // XXX: dbpath must be unuque for agent, map and perspective
         Stats(std::string dbpath, int side, int timeout, int persistfreq, int maxbattles, int npools, int poolsize);
+        ~Stats();
 
         void dbupdate(); // add buffers data to DB
         void dataadd(bool victory, int pool, int heroL, int heroR);

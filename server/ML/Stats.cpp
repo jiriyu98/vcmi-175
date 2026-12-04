@@ -117,31 +117,74 @@ namespace ML {
       , maxbattles(maxbattles_)
       , persistcounter(persistfreq_)
     {
-        // TODO: must be also min(rows, min(maxbattles, persistfreq))
-        buffer.reserve(std::min(maxbattles, persistfreq));
-
-        // TODO: make parameter to optionally skip
+        buffer.reserve(std::max(0, std::min(maxbattles, persistfreq)));
         verify(side, npools, poolsize);
     }
 
-    void Stats::verify(int side, int npools, int poolsize) {
-        // test DB structure and verify side against the DB metadata
+    Stats::~Stats()
+    {
+        if (buffer.empty())
+            return;
 
+        try
+        {
+            dbupdate();
+        }
+        catch (const std::exception & error)
+        {
+            logGlobal->error("Failed to persist battle stats during shutdown: %s", error.what());
+        }
+    }
+
+    void Stats::verify(int side, int npools, int poolsize) {
         sqlite3* db;
         if (sqlite3_open(dbpath.c_str(), &db))
             Error("sqlite3_open: %s", sqlite3_errmsg(db));
 
-        withinTransaction(db, false, [db, side, npools, poolsize] {
-            ExecSQL(db, "INSERT INTO stats (pool, lhero, rhero, wins, games) VALUES (0,0,0,0,0)");
+        withinTransaction(db, true, [db, side, npools, poolsize] {
+            ExecSQL(db,
+                "CREATE TABLE IF NOT EXISTS stats_md ("
+                "id INTEGER PRIMARY KEY CHECK (id = 1), "
+                "side INTEGER NOT NULL, "
+                "n_pools INTEGER NOT NULL, "
+                "pool_size INTEGER NOT NULL)"
+            );
+            ExecSQL(db,
+                "CREATE TABLE IF NOT EXISTS stats ("
+                "id INTEGER PRIMARY KEY, "
+                "pool INTEGER NOT NULL, "
+                "lhero INTEGER NOT NULL, "
+                "rhero INTEGER NOT NULL, "
+                "wins INTEGER NOT NULL, "
+                "games INTEGER NOT NULL, "
+                "UNIQUE (pool, lhero, rhero))"
+            );
 
             sqlite3_stmt* stmt;
-            const char* sql = "SELECT side, n_pools, pool_size FROM stats_md";
+            const char* sql = "SELECT side, n_pools, pool_size FROM stats_md WHERE id = 1";
             if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
                 Error("sqlite3_prepare_v2: %s", sqlite3_errmsg(db));
 
             auto rc = sqlite3_step(stmt);
             if (rc == SQLITE_DONE)
-                Error("init: side check failed: no rows found in stats_md table");
+            {
+                rc = sqlite3_finalize(stmt);
+                if (rc != SQLITE_OK)
+                    Error("init: sqlite3_finalize: bad status: want: %d, have: %d, errmsg: %s", SQLITE_OK, rc, sqlite3_errmsg(db));
+
+                sqlite3_stmt* insertStmt;
+                const char* insertSql = "INSERT INTO stats_md (id, side, n_pools, pool_size) VALUES (1, ?, ?, ?)";
+                if (sqlite3_prepare_v2(db, insertSql, -1, &insertStmt, nullptr) != SQLITE_OK)
+                    Error("sqlite3_prepare_v2: %s", sqlite3_errmsg(db));
+                sqlite3_bind_int(insertStmt, 1, side);
+                sqlite3_bind_int(insertStmt, 2, npools);
+                sqlite3_bind_int(insertStmt, 3, poolsize);
+                rc = sqlite3_step(insertStmt);
+                if (rc != SQLITE_DONE)
+                    Error("init: sqlite3_step: bad status: want: %d, have: %d, errmsg: %s", SQLITE_DONE, rc, sqlite3_errmsg(db));
+                sqlite3_finalize(insertStmt);
+                return;
+            }
             else if (rc != SQLITE_ROW)
                 Error("init: side check failed: bad status: want: %d, have: %d, errmsg: %s", SQLITE_ROW, rc, sqlite3_errmsg(db));
 
@@ -160,19 +203,9 @@ namespace ML {
             if (dbpoolsize != poolsize)
                 Error("init: poolsize check failed: poolsize in DB is %d, want: %d", dbpoolsize, poolsize);
 
-            rc = sqlite3_step(stmt);
-            if (rc != SQLITE_DONE)
-                Error("init: side check failed: extra rows found in stats_md table", SQLITE_DONE, rc, sqlite3_errmsg(db));
-
-            rc = sqlite3_reset(stmt);
-            if (rc != SQLITE_OK)
-                Error("init: sqlite3_reset: bad status: want: %d, have: %d, errmsg: %s", SQLITE_OK, rc, sqlite3_errmsg(db));
-
             rc = sqlite3_finalize(stmt);
             if (rc != SQLITE_OK)
                 Error("init: sqlite3_finalize: bad status: want: %d, have: %d, errmsg: %s", SQLITE_OK, rc, sqlite3_errmsg(db));
-
-            ExecSQL(db, "ROLLBACK");
         });
 
         if (sqlite3_close(db))
@@ -191,23 +224,11 @@ namespace ML {
             withinTransaction(db, true, [this, db] {
                 sqlite3_stmt* stmt;
 
-                // XXX:
-                // INSERT .. ON CONFLICT (...) DO UPDATE ...
-                // is slower than a plain UPDATE
-                // => all rows must preemptively be inserted into the DB
-                //    (use sql/seed.sql)
-
-                // const char* sql =
-                //     "INSERT INTO stats (lhero, rhero, wins, games) "
-                //     "VALUES (?, ?, ?, ?, ?) "
-                //     "ON CONFLICT(lhero, rhero) "
-                //     "DO UPDATE SET wins = excluded.wins + wins, games = excluded.games + games";
-
                 const char* sql =
-                    "UPDATE stats "
-                    "SET wins=wins+?, games=games+? "
-                    "WHERE pool=? AND lhero=? AND rhero=? "
-                    "RETURNING id";
+                    "INSERT INTO stats (pool, lhero, rhero, wins, games) "
+                    "VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT(pool, lhero, rhero) DO UPDATE SET "
+                    "wins=stats.wins+excluded.wins, games=stats.games+excluded.games";
 
                 if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
                     Error("sqlite3_prepare_v2: %s", sqlite3_errmsg(db));
@@ -217,22 +238,15 @@ namespace ML {
                 for (auto &[k, v] : buffer) {
                     auto [pool, lhero, rhero] = k;
                     auto [wins, games] = v;
-                    sqlite3_bind_int(stmt, 1, wins);
-                    sqlite3_bind_int(stmt, 2, games);
-                    sqlite3_bind_int(stmt, 3, pool);
-                    sqlite3_bind_int(stmt, 4, lhero);
-                    sqlite3_bind_int(stmt, 5, rhero);
+                    sqlite3_bind_int(stmt, 1, pool);
+                    sqlite3_bind_int(stmt, 2, lhero);
+                    sqlite3_bind_int(stmt, 3, rhero);
+                    sqlite3_bind_int(stmt, 4, wins);
+                    sqlite3_bind_int(stmt, 5, games);
 
                     logGlobal->trace("Bindings: %d %d %d %d %d", wins, games, pool, lhero, rhero);
 
                     auto rc = sqlite3_step(stmt);
-                    if (rc != SQLITE_ROW)
-                        Error("sqlite3_step: bad status: want: %d, have: %d, errmsg: %s", SQLITE_ROW, rc, sqlite3_errmsg(db));
-
-                    // auto dbid = sqlite3_column_int(stmt, 0);
-
-                    // there should be no more rows returned
-                    rc = sqlite3_step(stmt);
                     if (rc != SQLITE_DONE)
                         Error("sqlite3_step: bad status: want: %d, have: %d, errmsg: %s", SQLITE_DONE, rc, sqlite3_errmsg(db));
 
