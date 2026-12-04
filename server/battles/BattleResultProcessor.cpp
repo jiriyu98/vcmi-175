@@ -12,6 +12,9 @@
 #include "battle/BattleInfo.h"
 
 #include "../CGameHandler.h"
+#ifdef ENABLE_ML
+#include "../ML/ServerPlugin.h"
+#endif
 #include "../TurnTimerHandler.h"
 #include "../processors/HeroPoolProcessor.h"
 #include "../queries/QueriesProcessor.h"
@@ -250,6 +253,8 @@ void BattleResultProcessor::endBattle(const CBattleInfoCallback & battle)
 		battleResult->exp[BattleSide::ATTACKER] = heroAttacker->calculateXp(battleResult->exp[BattleSide::ATTACKER]);//scholar skill
 	if(heroDefender)
 		battleResult->exp[BattleSide::DEFENDER] = heroDefender->calculateXp(battleResult->exp[BattleSide::DEFENDER]);
+
+	ML(gameHandler->mlplugin->endBattleHook(battleResult, heroAttacker, heroDefender));
 
 	auto battleQuery = std::dynamic_pointer_cast<CBattleQuery>(gameHandler->queries->topQuery(battle.sideToPlayer(BattleSide::ATTACKER)));
 	if(!battleQuery)

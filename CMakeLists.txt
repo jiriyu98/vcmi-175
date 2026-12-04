@@ -54,7 +54,11 @@ option(ENABLE_NULLKILLER_AI "Enable compilation of NullkillerAI library" ON)
 option(ENABLE_NULLKILLER2_AI "Enable compilation of Nullkiller2AI library" ON)
 option(ENABLE_STUPID_AI "Enable compilation of StupidAI library" ON)
 option(ENABLE_BATTLE_AI "Enable compilation of BattleAI library" ON)
-option(ENABLE_MMAI "Enable compilation of MMAI AI library" ON)
+option(ENABLE_MMAI "Enable compilation of MMAI AI library" OFF)
+option(ENABLE_ML "Enable server-side battle data collection hooks" OFF)
+if(ENABLE_ML)
+	add_definitions(-DENABLE_ML)
+endif()
 
 # Compilation options
 

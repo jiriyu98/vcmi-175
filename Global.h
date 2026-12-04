@@ -93,6 +93,13 @@ static_assert(sizeof(bool) == 1, "Bool needs to be 1 byte in size.");
 #  endif
 #endif
 
+/* Enable optional server-side battle data collection hooks. */
+#ifdef ENABLE_ML
+#define ML(STMT) STMT
+#else
+#define ML(STMT)
+#endif
+
 /* ---------------------------------------------------------------------------- */
 /* A macro to force inlining some of our functions */
 /* ---------------------------------------------------------------------------- */

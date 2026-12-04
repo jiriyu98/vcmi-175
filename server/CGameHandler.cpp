@@ -11,6 +11,9 @@
 #include "CGameHandler.h"
 
 #include "CVCMIServer.h"
+#ifdef ENABLE_ML
+#include "ML/ServerPlugin.h"
+#endif
 #include "TurnTimerHandler.h"
 #include "ServerNetPackVisitors.h"
 #include "ServerSpellCastEnvironment.h"
@@ -594,6 +597,9 @@ void CGameHandler::init(StartInfo *si, Load::ProgressAccumulator & progressTrack
 	logGlobal->info("Gamestate created!");
 	gs->init(&mapService, si, *randomizer, progressTracking);
 	logGlobal->info("Gamestate initialized!");
+
+	ML(si->mlconfig.init(settings));
+	ML(mlplugin = std::make_shared<ML::ServerPlugin>(this, gs.get(), si->mlconfig));
 
 	for (const auto & elem : gameState().players)
 		turnOrder->addPlayer(elem.first);

@@ -60,6 +60,13 @@ assign_source_group(${vcmiservercommon_SRCS} ${vcmiservercommon_HEADERS})
 add_library(vcmiservercommon STATIC ${vcmiservercommon_SRCS} ${vcmiservercommon_HEADERS})
 set(vcmiservercommon_LIBS vcmi)
 
+if(ENABLE_ML)
+	add_subdirectory(ML)
+	add_dependencies(vcmiservercommon mlserverplugin)
+	set_target_properties(vcmiservercommon PROPERTIES COMPILE_FLAGS "-fPIC")
+	list(APPEND vcmiservercommon_LIBS mlserverplugin)
+endif()
+
 if(CMAKE_SYSTEM_NAME MATCHES FreeBSD OR HAIKU)
 	set(vcmiservercommon_LIBS execinfo ${vcmiservercommon_LIBS})
 endif()

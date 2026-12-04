@@ -15,6 +15,9 @@
 #include "BattleResultProcessor.h"
 
 #include "../CGameHandler.h"
+#ifdef ENABLE_ML
+#include "../ML/ServerPlugin.h"
+#endif
 #include "../queries/QueriesProcessor.h"
 #include "../queries/BattleQueries.h"
 
@@ -92,8 +95,24 @@ void BattleProcessor::restartBattle(const BattleID & battleID, const CArmedInsta
 	BattleCancelled bc;
 	bc.battleID = battleID;
 	gameHandler->sendAndApply(bc);
+	ML(gameHandler->mlplugin->startBattleHook(army1, army2, hero1, hero2));
 
-	startBattle(army1, army2, tile, hero1, hero2, layout, town);
+	auto retryLayout = layout;
+	// The ML hook can choose different heroes for a replay, changing army sizes.
+	const auto defaultLayout = BattleLayout::createDefaultLayout(gameHandler->gameInfo(), army1, army2);
+	for (const auto side : {BattleSide::ATTACKER, BattleSide::DEFENDER})
+	{
+		const auto & positions = retryLayout.units.at(side);
+		const auto validPositions = std::count_if(positions.begin(), positions.end(), [](const BattleHex & position)
+		{
+			return position.isValid();
+		});
+		const auto * army = side == BattleSide::ATTACKER ? army1 : army2;
+		if (validPositions < army->stacksCount())
+			retryLayout.units[side] = defaultLayout.units.at(side);
+	}
+
+	startBattle(army1, army2, tile, hero1, hero2, retryLayout, town);
 }
 
 void BattleProcessor::startBattle(const CArmedInstance *army1, const CArmedInstance *army2, int3 tile,
@@ -142,9 +161,12 @@ void BattleProcessor::startBattle(const CArmedInstance *army1, const CArmedInsta
 
 void BattleProcessor::startBattle(const CArmedInstance *army1, const CArmedInstance *army2)
 {
+	const CGHeroInstance* hero1 = army1->ID == Obj::HERO ? dynamic_cast<const CGHeroInstance*>(army1) : nullptr;
+	const CGHeroInstance* hero2 = army2->ID == Obj::HERO ? dynamic_cast<const CGHeroInstance*>(army2) : nullptr;
+	ML(gameHandler->mlplugin->startBattleHook(army1, army2, hero1, hero2));
 	startBattle(army1, army2, army2->visitablePos(),
-		army1->ID == Obj::HERO ? dynamic_cast<const CGHeroInstance*>(army1) : nullptr,
-		army2->ID == Obj::HERO ? dynamic_cast<const CGHeroInstance*>(army2) : nullptr,
+		hero1,
+		hero2,
 		BattleLayout::createDefaultLayout(gameHandler->gameInfo(), army1, army2),
 		nullptr);
 }
@@ -168,9 +190,13 @@ BattleID BattleProcessor::setupBattle(int3 tile, BattleSideArray<const CArmedIns
 	else if (heroes[BattleSide::ATTACKER] && heroes[BattleSide::ATTACKER]->inBoat() && heroes[BattleSide::DEFENDER] && heroes[BattleSide::DEFENDER]->inBoat())
 		battlefieldType = BattleField(*LIBRARY->identifiers()->getIdentifier("core", "battlefield.ship_to_ship"));
 
+	auto battleLayout = layout;
+	ui32 seed = 0;
+	ML(gameHandler->mlplugin->setupBattleHook(gameHandler->gameInfo(), armies[BattleSide::ATTACKER], armies[BattleSide::DEFENDER], town, terrain, battlefieldType, battleLayout, seed));
+
 	//send info about battles
 	BattleStart bs;
-	bs.info = BattleInfo::setupBattle(&gameHandler->gameInfo(), tile, terrain, battlefieldType, armies, heroes, layout, town);
+	bs.info = BattleInfo::setupBattle(&gameHandler->gameInfo(), tile, terrain, battlefieldType, armies, heroes, battleLayout, town, seed);
 	bs.battleID = gameHandler->gameState().nextBattleID;
 
 	engageIntoBattle(bs.info->getSide(BattleSide::ATTACKER).color);

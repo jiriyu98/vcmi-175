@@ -60,6 +60,10 @@ class CObjectVisitQuery;
 class NewTurnProcessor;
 class IGameServer;
 
+#ifdef ENABLE_ML
+namespace ML { class ServerPlugin; }
+#endif
+
 class CGameHandler : public Environment, public IGameEventCallback
 {
 	IGameServer & server;
@@ -75,6 +79,8 @@ public:
 	std::unique_ptr<StatisticDataSet> statistics;
 	std::unique_ptr<SpellCastEnvironment> spellEnv;
 	std::shared_ptr<CGameState> gs;
+
+	ML(std::shared_ptr<ML::ServerPlugin> mlplugin);
 
 	//use enums as parameters, because doMove(sth, true, false, true) is not readable
 	enum EGuardLook {CHECK_FOR_GUARDS, IGNORE_GUARDS};

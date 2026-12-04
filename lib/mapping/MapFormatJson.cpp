@@ -351,6 +351,20 @@ void CMapFormatJson::fixStringsTextIDInJson(JsonNode & node, const std::string &
 		auto & nodeStruct = node.Struct();
 		auto it = nodeStruct.find("stringsTextID");
 
+		// Legacy VCMI map JSON stores objects in a dictionary, while newer maps
+		// use an array. Apply the same map-scoped text ID handling to names in
+		// both representations.
+		auto itOptions = nodeStruct.find("options");
+		if (itOptions != nodeStruct.end() && itOptions->second.isStruct())
+		{
+			for(auto & param : {"name", "biography"})
+			{
+				auto itParam = itOptions->second.Struct().find(param);
+				if (itParam != itOptions->second.Struct().end())
+					fixTextIDString(itParam->second);
+			}
+		}
+
 		// Process stringsTextID array if present (MetaString structure)
 		if(it != nodeStruct.end() && it->second.isVector())
 		{

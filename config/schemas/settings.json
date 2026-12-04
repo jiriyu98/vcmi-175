@@ -595,6 +595,46 @@
 				"seed" : {
 					"type" : "number",
 					"default" : 0
+				},
+				"ML" : {
+					"type" : "object",
+					"additionalProperties" : false,
+					"default" : {},
+					"properties" : {
+						"maxBattles" : { "type" : "integer", "default" : 0 },
+						"seed" : { "type" : "integer", "default" : 0 },
+						"randomHeroes" : { "type" : "integer", "default" : 0 },
+						"randomObstacles" : { "type" : "integer", "default" : 0 },
+						"townChance" : { "type" : "integer", "default" : 0 },
+						"warmachineChance" : { "type" : "integer", "default" : 0 },
+						"mirrorArmies" : { "type" : "boolean", "default" : false },
+						"randomArmies" : { "type" : "boolean", "default" : false },
+						"randomArmyValueMin" : { "type" : "integer", "default" : 0 },
+						"randomArmyValueMax" : { "type" : "integer", "default" : 0 },
+						"randomArmyTargetVar" : { "type" : "integer", "default" : 0 },
+						"leftTargetMod" : { "type" : "number", "default" : 1.0 },
+						"rightTargetMod" : { "type" : "number", "default" : 1.0 },
+						"leftUniformChance" : { "type" : "integer", "default" : 0 },
+						"rightUniformChance" : { "type" : "integer", "default" : 0 },
+						"leftWhitelist" : { "type" : "string", "default" : "" },
+						"rightWhitelist" : { "type" : "string", "default" : "" },
+						"tightFormationChance" : { "type" : "integer", "default" : 0 },
+						"creatureBankChance" : { "type" : "integer", "default" : 0 },
+						"randomTerrainChance" : { "type" : "integer", "default" : 0 },
+						"leftVip" : { "type" : "boolean", "default" : false },
+						"rightVip" : { "type" : "boolean", "default" : false },
+						"leftHar" : { "type" : "boolean", "default" : false },
+						"rightHar" : { "type" : "boolean", "default" : false },
+						"battlefieldPattern" : { "type" : "string", "default" : "" },
+						"swapSides" : { "type" : "integer", "default" : 0 },
+						"manaMin" : { "type" : "integer", "default" : 0 },
+						"manaMax" : { "type" : "integer", "default" : 0 },
+						"randomPrimarySkills" : { "type" : "integer", "default" : 0 },
+						"statsPersistFreq" : { "type" : "integer", "default" : 100 },
+						"statsTimeout" : { "type" : "integer", "default" : 60000 },
+						"statsStorage" : { "type" : "string", "default" : "-" },
+						"statsMode" : { "type" : "string", "enum" : [ "disabled", "red", "blue" ], "default" : "disabled" }
+					}
 				}
 			}
 		},
@@ -616,17 +656,17 @@
 				},
 				"combatEnemyAI" : {
 					"type" : "string",
-					"enum" : [ "EmptyAI", "StupidAI", "BattleAI", "MMAI" ],
+					"enum" : [ "EmptyAI", "StupidAI", "BattleAI" ],
 					"default" : "BattleAI"
 				},
 				"combatAlliedAI" : {
 					"type" : "string",
-					"enum" : [ "EmptyAI", "StupidAI", "BattleAI", "MMAI" ],
+					"enum" : [ "EmptyAI", "StupidAI", "BattleAI" ],
 					"default" : "BattleAI"
 				},
 				"combatNeutralAI" : {
 					"type" : "string",
-					"enum" : [ "EmptyAI", "StupidAI", "BattleAI", "MMAI" ],
+					"enum" : [ "EmptyAI", "StupidAI", "BattleAI" ],
 					"default" : "BattleAI"
 				}
 			}
