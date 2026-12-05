@@ -574,7 +574,7 @@
 			"type" : "object",
 			"additionalProperties" : false,
 			"default" : {},
-			"required" : [ "localHostname", "localPort", "remoteHostname", "remotePort", "seed"],
+			"required" : [ "localHostname", "localPort", "remoteHostname", "remotePort", "seed", "ML"],
 			"properties" : {
 				"localHostname" : {
 					"type" : "string",
@@ -600,6 +600,16 @@
 					"type" : "object",
 					"additionalProperties" : false,
 					"default" : {},
+					"required" : [
+						"maxBattles", "seed", "randomHeroes", "randomObstacles", "townChance",
+						"warmachineChance", "mirrorArmies", "randomArmies", "randomArmyValueMin",
+						"randomArmyValueMax", "randomArmyTargetVar", "leftTargetMod", "rightTargetMod",
+						"leftUniformChance", "rightUniformChance", "leftWhitelist", "rightWhitelist",
+						"tightFormationChance", "creatureBankChance", "randomTerrainChance", "leftVip",
+						"rightVip", "leftHar", "rightHar", "battlefieldPattern", "swapSides", "manaMin",
+						"manaMax", "randomPrimarySkills", "statsPersistFreq", "statsTimeout",
+						"statsStorage", "statsMode"
+					],
 					"properties" : {
 						"maxBattles" : { "type" : "integer", "default" : 0 },
 						"seed" : { "type" : "integer", "default" : 0 },

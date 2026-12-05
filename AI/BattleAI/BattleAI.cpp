@@ -26,14 +26,235 @@
 #include "../../lib/battle/BattleAction.h"
 #include "../../lib/battle/BattleStateInfoForRetreat.h"
 #include "../../lib/battle/CObstacleInstance.h"
+#include "../../lib/bonuses/BonusCustomTypes.h"
+#include "../../lib/networkPacks/PacksForClientBattle.h"
 #include "../../lib/StartInfo.h"
 #include "../../lib/CStack.h" // TODO: remove
                               // Eventually only IBattleInfoCallback and battle::Unit should be used,
                               // CUnitState should be private and CStack should be removed completely
 #include "../../lib/logging/VisualLogger.h"
 
+#include <cstdlib>
+#include <fstream>
+#include <mutex>
+#include <sstream>
+
 #define LOGL(text) print(text)
 #define LOGFL(text, formattingEl) print(boost::str(boost::format(text) % formattingEl))
+
+namespace
+{
+const char * rolloutPath()
+{
+	const char * path = std::getenv("VCMI_BATTLEAI_ROLLOUT_PATH");
+	return path && path[0] ? path : nullptr;
+}
+
+bool rolloutSpellsDisabled()
+{
+	const char * value = std::getenv("VCMI_BATTLEAI_DISABLE_SPELLS");
+	return value && value[0] == '1' && value[1] == '\0';
+}
+
+std::string jsonEscape(const std::string & text)
+{
+	std::string result;
+	result.reserve(text.size() + 16);
+	for(char ch : text)
+	{
+		switch(ch)
+		{
+		case '\\': result += "\\\\"; break;
+		case '"': result += "\\\""; break;
+		case '\n': result += "\\n"; break;
+		case '\r': result += "\\r"; break;
+		case '\t': result += "\\t"; break;
+		default: result += ch; break;
+		}
+	}
+	return result;
+}
+
+std::string rolloutBattleId(const BattleID & battleID)
+{
+	const auto nativeId = std::to_string(battleID.getNum());
+	const char * runId = std::getenv("VCMI_BATTLEAI_ROLLOUT_RUN_ID");
+	if(!runId || !runId[0])
+		return nativeId;
+	return std::string(runId) + "-" + nativeId;
+}
+
+void appendRolloutRecord(const std::string & record)
+{
+	const char * path = rolloutPath();
+	if(!path)
+		return;
+
+	static std::mutex mutex;
+	static std::ofstream output;
+	std::lock_guard<std::mutex> guard(mutex);
+	if(!output.is_open())
+		output.open(path, std::ios::out | std::ios::app);
+	if(!output)
+	{
+		logGlobal->error("Cannot open BattleAI rollout file: %s", path);
+		return;
+	}
+	output << record << '\n';
+	output.flush();
+}
+
+int rolloutWarMachineKind(const CStack * stack)
+{
+	const auto creature = stack->unitType()->getId();
+	if(creature == CreatureID::BALLISTA) return 1;
+	if(creature == CreatureID::FIRST_AID_TENT) return 2;
+	if(creature == CreatureID::CATAPULT) return 4;
+	if(creature == CreatureID::AMMO_CART) return 3;
+	if(creature == CreatureID::ARROW_TOWERS) return 5;
+	if(stack->hasBonusOfType(BonusType::SIEGE_WEAPON)) return 3;
+	return 0;
+}
+
+int rolloutMeleeDamageBoost(const CStack * stack)
+{
+	return stack->valOfBonuses(Selector::typeSubtype(
+		BonusType::PERCENTAGE_DAMAGE_BOOST, BonusCustomSubtype::damageTypeMelee));
+}
+
+int rolloutRangedDamageBoost(const CStack * stack)
+{
+	return stack->valOfBonuses(Selector::typeSubtype(
+		BonusType::PERCENTAGE_DAMAGE_BOOST, BonusCustomSubtype::damageTypeRanged));
+}
+
+int rolloutDamageReduction(const CStack * stack)
+{
+	static const auto selector = Selector::typeSubtype(
+		BonusType::GENERAL_DAMAGE_REDUCTION, BonusCustomSubtype::damageTypeAll)
+		.And(Selector::sourceTypeSel(BonusSource::SPELL_EFFECT).Not());
+	return stack->valOfBonuses(selector);
+}
+
+int rolloutSiegeHeroAttack(const CStack * stack)
+{
+	if(!stack->hasBonusOfType(BonusType::SIEGE_WEAPON) || stack->creatureIndex() == CreatureID::ARROW_TOWERS)
+		return 0;
+	static const auto selector = Selector::sourceTypeSel(BonusSource::ARTIFACT)
+		.Or(Selector::sourceTypeSel(BonusSource::HERO_BASE_SKILL))
+		.And(Selector::typeSubtype(BonusType::PRIMARY_SKILL, BonusSubtypeID(PrimarySkill::ATTACK)));
+	return stack->valOfBonuses(selector);
+}
+
+int rolloutTurnStatus(const CStack * stack)
+{
+	if(stack->defending) return 3;
+	if(stack->waiting) return 1;
+	if(stack->movedThisRound) return 2;
+	return 0;
+}
+
+std::string rolloutState(const BattleID & battleID, const CStack * activeStack,
+	const std::shared_ptr<CBattleCallback> & cb)
+{
+	auto battle = cb->getBattle(battleID);
+	std::ostringstream req;
+	req << "ROUND " << battle->battleGetRound() << "\n";
+	req << "ACTIVE " << activeStack->unitId() << "\n";
+
+	if(const auto * town = battle->battleGetDefendedTown())
+	{
+		static const EWallPart wallParts[] = {
+			EWallPart::KEEP, EWallPart::BOTTOM_TOWER, EWallPart::BOTTOM_WALL,
+			EWallPart::BELOW_GATE, EWallPart::OVER_GATE, EWallPart::UPPER_WALL,
+			EWallPart::UPPER_TOWER, EWallPart::GATE,
+		};
+		req << "TOWN " << town->getTownLevel() << "\n";
+		for(EWallPart part : wallParts)
+			req << "WALL " << static_cast<int>(part) << " "
+				<< static_cast<int>(battle->battleGetWallState(part)) << "\n";
+		req << "GATE " << static_cast<int>(battle->battleGetGateState()) << "\n";
+		for(const auto & obstacle : battle->battleGetAllObstacles())
+			if(obstacle->obstacleType == CObstacleInstance::MOAT)
+				for(const BattleHex & hex : obstacle->getAffectedTiles())
+					req << "MOAT " << hex.toInt() << "\n";
+	}
+
+	for(const CStack * stack : battle->battleGetAllStacks(true))
+	{
+		req << "STACK "
+			<< stack->unitId() << " "
+			<< static_cast<int>(stack->unitSide()) << " "
+			<< static_cast<int>(stack->unitType()->getId()) << " "
+			<< stack->getCount() << " "
+			<< stack->getFirstHPleft() << " "
+			<< stack->getPosition().toInt() << " "
+			<< stack->shots.available() << " "
+			<< (stack->doubleWide() ? 1 : 0) << " "
+			<< rolloutTurnStatus(stack) << " "
+			<< rolloutWarMachineKind(stack) << " "
+			<< stack->getAttack(false) << " "
+			<< stack->getDefense(false) << " "
+			<< stack->getInitiative(0) << " "
+			<< stack->counterAttacks.available() << " "
+			<< stack->moraleVal() << " "
+			<< stack->luckVal() << " "
+			<< rolloutMeleeDamageBoost(stack) << " "
+			<< rolloutRangedDamageBoost(stack) << " "
+			<< rolloutDamageReduction(stack) << " "
+			<< rolloutSiegeHeroAttack(stack) << "\n";
+	}
+
+	std::vector<battle::Units> turns;
+	battle->battleGetTurnOrder(turns, 0, 1);
+	if(!turns.empty())
+		for(const auto * unit : turns.front())
+			if(unit != nullptr)
+				req << "ORDER " << unit->unitId() << "\n";
+
+	for(const auto & obstacle : battle->battleGetAllObstacles())
+	{
+		if(!obstacle->blocksTiles())
+			continue;
+		for(const BattleHex & hex : obstacle->getAffectedTiles())
+			req << "OBSTACLE " << hex.toInt() << "\n";
+	}
+	req << "END\n";
+	return req.str();
+}
+
+void recordDecision(const BattleID & battleID, const CStack * stack,
+	const std::string & state, const BattleAction & action)
+{
+	if(!rolloutPath())
+		return;
+	std::ostringstream record;
+	record << "{\"kind\":\"decision\",\"battle_id\":\"" << jsonEscape(rolloutBattleId(battleID)) << "\""
+		<< ",\"actor_side\":" << static_cast<int>(stack->unitSide())
+		<< ",\"state\":\"" << jsonEscape(state) << "\",\"native_action_type\":"
+		<< static_cast<int>(action.actionType) << ",\"native_action_stack\":" << action.stackNumber
+		<< ",\"native_action_targets\":[";
+	for(size_t i = 0; i < action.target.size(); ++i)
+	{
+		if(i) record << ',';
+		const auto & target = action.target[i];
+		record << "{\"unit\":" << target.unitValue << ",\"hex\":" << target.hexValue.toInt() << '}';
+	}
+	record << "]}";
+	appendRolloutRecord(record.str());
+}
+
+void recordBattleResult(const BattleID & battleID, const BattleResult * result)
+{
+	if(!rolloutPath() || !result)
+		return;
+	std::ostringstream record;
+	record << "{\"kind\":\"result\",\"battle_id\":\"" << jsonEscape(rolloutBattleId(battleID)) << "\""
+		<< ",\"result\":" << static_cast<int>(result->result)
+		<< ",\"winner\":" << static_cast<int>(result->winner) << '}';
+	appendRolloutRecord(record.str());
+}
+}
 
 CBattleAI::CBattleAI()
 	: side(BattleSide::NONE),
@@ -130,6 +351,12 @@ int getSimulationTurnsCount(const StartInfo * startInfo)
 void CBattleAI::activeStack(const BattleID & battleID, const CStack * stack )
 {
 	LOG_TRACE_PARAMS(logAi, "stack: %s", stack->nodeName());
+	const std::string stateAtDecision = rolloutPath() ? rolloutState(battleID, stack, cb) : std::string{};
+	auto submitAction = [&](const BattleAction & action)
+	{
+		recordDecision(battleID, stack, stateAtDecision, action);
+		cb->battleMakeUnitAction(battleID, action);
+	};
 
 	auto timeElapsed = [](std::chrono::time_point<std::chrono::high_resolution_clock> start) -> uint64_t
 	{
@@ -144,12 +371,12 @@ void CBattleAI::activeStack(const BattleID & battleID, const CStack * stack )
 
 	if(stack->creatureId() == CreatureID::CATAPULT)
 	{
-		cb->battleMakeUnitAction(battleID, useCatapult(battleID, stack));
+		submitAction(useCatapult(battleID, stack));
 		return;
 	}
 	if(stack->hasBonusOfType(BonusType::SIEGE_WEAPON) && stack->hasBonusOfType(BonusType::HEALER))
 	{
-		cb->battleMakeUnitAction(battleID, useHealingTent(battleID, stack));
+		submitAction(useHealingTent(battleID, stack));
 		return;
 	}
 
@@ -164,19 +391,28 @@ void CBattleAI::activeStack(const BattleID & battleID, const CStack * stack )
 
 	result = evaluator.selectStackAction(stack);
 
-	if(autobattlePreferences.enableSpellsUsage && evaluator.canCastSpell())
+	if(autobattlePreferences.enableSpellsUsage && !rolloutSpellsDisabled() && evaluator.canCastSpell())
 	{
 		auto spelCasted = evaluator.attemptCastingSpell(stack);
 
 		if(spelCasted)
+		{
+			// Hero spells are outside the JAX 195-action interface. Keep the
+			// decision in the raw log so conversion can reject this battle.
+			BattleAction unsupported;
+			unsupported.side = stack->unitSide();
+			unsupported.stackNumber = stack->unitId();
+			unsupported.actionType = EActionType::HERO_SPELL;
+			recordDecision(battleID, stack, stateAtDecision, unsupported);
 			return;
+		}
 	}
 
 	logAi->trace("Spellcast attempt completed in %lld", timeElapsed(start));
 
 	if(auto action = considerFleeingOrSurrendering(battleID))
 	{
-		cb->battleMakeUnitAction(battleID, *action);
+		submitAction(*action);
 		return;
 	}
 
@@ -191,7 +427,7 @@ void CBattleAI::activeStack(const BattleID & battleID, const CStack * stack )
 
 	logAi->trace("BattleAI decision made in %lld", timeElapsed(start));
 
-	cb->battleMakeUnitAction(battleID, result);
+	submitAction(result);
 }
 
 BattleAction CBattleAI::useCatapult(const BattleID & battleID, const CStack * stack)
@@ -246,6 +482,12 @@ void CBattleAI::battleStart(const BattleID & battleID, const CCreatureSet *army1
 {
 	LOG_TRACE(logAi);
 	side = Side;
+}
+
+void CBattleAI::battleEnd(const BattleID & battleID, const BattleResult * result, QueryID queryID)
+{
+	if(side == BattleSide::ATTACKER)
+		recordBattleResult(battleID, result);
 }
 
 void CBattleAI::print(const std::string &text) const
