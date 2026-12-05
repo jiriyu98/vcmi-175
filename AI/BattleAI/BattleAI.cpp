@@ -254,6 +254,28 @@ void recordBattleResult(const BattleID & battleID, const BattleResult * result)
 		<< ",\"winner\":" << static_cast<int>(result->winner) << '}';
 	appendRolloutRecord(record.str());
 }
+
+void recordMatchResult(const BattleID & battleID, BattleSide nativeSide, const BattleResult * result)
+{
+	const char * path = std::getenv("VCMI_BATTLEAI_MATCH_RESULT_PATH");
+	if(!path || !path[0] || !result)
+		return;
+
+	const char * rawMatchId = std::getenv("VCMI_BATTLEAI_MATCH_ID");
+	const std::string matchId = jsonEscape(rawMatchId ? rawMatchId : "unknown");
+	std::ofstream output(path, std::ios::out | std::ios::app);
+	if(!output)
+	{
+		logGlobal->error("Cannot open BattleAI match result file: %s", path);
+		return;
+	}
+	output << "{\"kind\":\"battle_result\",\"match_id\":\"" << matchId
+		<< "\",\"battle_id\":" << battleID.getNum()
+		<< ",\"native_battle_ai_side\":" << static_cast<int>(nativeSide)
+		<< ",\"result\":" << static_cast<int>(result->result)
+		<< ",\"winner\":" << static_cast<int>(result->winner) << '}' << '\n';
+	output.flush();
+}
 }
 
 CBattleAI::CBattleAI()
@@ -486,8 +508,10 @@ void CBattleAI::battleStart(const BattleID & battleID, const CCreatureSet *army1
 
 void CBattleAI::battleEnd(const BattleID & battleID, const BattleResult * result, QueryID queryID)
 {
+	(void)queryID;
 	if(side == BattleSide::ATTACKER)
 		recordBattleResult(battleID, result);
+	recordMatchResult(battleID, side, result);
 }
 
 void CBattleAI::print(const std::string &text) const

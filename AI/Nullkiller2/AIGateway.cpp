@@ -36,6 +36,8 @@
 #include "AIGateway.h"
 #include "Goals/Goals.h"
 
+#include <cstdlib>
+
 namespace NK2AI
 {
 
@@ -1413,6 +1415,12 @@ void AIGateway::requestSent(const CPackForServer * pack, int requestID)
 
 std::string AIGateway::getBattleAIName() const
 {
+	// The batch evaluator selects JAX for exactly one map player. Other
+	// Nullkiller2 instances keep using VCMI's original BattleAI.
+	const char * jaxPlayer = std::getenv("VCMI_JAX_MATCH_PLAYER");
+	if(jaxPlayer && std::atoi(jaxPlayer) == playerID.getNum())
+		return "JaxAI";
+
 	if(settings["ai"]["combatEnemyAI"].getType() == JsonNode::JsonType::DATA_STRING)
 		return settings["ai"]["combatEnemyAI"].String();
 	else
