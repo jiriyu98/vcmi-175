@@ -348,6 +348,9 @@ void VCMIDirsOSX::init()
 
 bfs::path VCMIDirsOSX::userDataPath() const
 {
+	if(const char* configuredPath = std::getenv("VCMI_USER_DATA_HOME"))
+		return bfs::path(configuredPath);
+
 	// This is Cocoa code that should be normally used to get path to Application Support folder but can't use it here for now...
 	// NSArray* urls = [[NSFileManager defaultManager] URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask];
 	// UserPath = path([urls[0] path] + "/vcmi").string();
